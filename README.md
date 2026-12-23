@@ -73,7 +73,7 @@ Everything tunable lives in `backend/config.py`:
 - `GENERATION_MODELS` — dict mapping a display label to that model's connection config (`model`, `base_url`, `api_key`), so models from different providers (OpenRouter, a local Ollama server) can be compared side by side.
 - `PREPROCESSING_MODEL` — used for the one-time text cleanup pass.
 - `EVALUATOR_MODEL` / `EVALUATOR_EMBEDDING_MODEL` — used internally by RAGAs for testset generation and scoring.
-- `TESTSET_SIZE` — number of auto-generated test questions.
+- `TESTSET_SIZE` — default number of auto-generated test questions (selectable in the UI between `TESTSET_SIZE_MIN` and `TESTSET_SIZE_MAX`).
 
 **Caveats:**
 - OpenRouter's `/embeddings` endpoint supports a much smaller model catalog than its chat-completions endpoint. The open-source entry in `EMBEDDING_MODELS` is a best guess — verify it's actually available on OpenRouter's current embeddings model list before running, and edit the list if not.

@@ -47,6 +47,7 @@ GENERATION_MODELS: dict[str, dict[str, str]] = {
     "GLM 5.3 (MoE)": {"model": "z-ai/glm-5.3", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
     "Gemma 4 31B (Dense)": {"model": "google/gemma-4-31b-it", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
     "Gemma 4 26B A4B (MoE)": {"model": "google/gemma-4-26b-a4b-it", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Mistral Small 4 (MoE)": {"model": "mistralai/mistral-small-2603", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
 }
 
 # Single fixed model used for the one-time text cleanup pass.
@@ -102,13 +103,26 @@ DEFAULT_GENERATION_MODELS: list[str] = [
     "Gemma 4 31B (Dense)",
 ]
 DEFAULT_LANGUAGE: str = "German"
-DEFAULT_EVALUATOR_MODEL: str = "anthropic/claude-sonnet-5.6"
+DEFAULT_EVALUATOR_MODEL: str = "openai/gpt-6-luna"
 
-# Number of synthetic question/ground-truth pairs to auto-generate per PDF.
-TESTSET_SIZE: int = 8
+# Number of synthetic question/ground-truth pairs to auto-generate per PDF
+# (default of the UI slider; the slider allows TESTSET_SIZE_MIN..TESTSET_SIZE_MAX).
+TESTSET_SIZE: int = 10
+TESTSET_SIZE_MIN: int = 5
+TESTSET_SIZE_MAX: int = 100
 
 # Number of retrieved chunks per question.
 RETRIEVER_TOP_K: int = 4
+
+# Retrieval strategies compared in the Model Comparison tab. Every strategy
+# passes RETRIEVER_TOP_K chunks to the generation model so they are comparable.
+#   vector              -- dense embedding search only
+#   BM25+vector         -- keyword (BM25) and vector results fused (reciprocal rank fusion)
+#   BM25+vector+rerank  -- RERANK_CANDIDATES fused candidates re-scored by a local cross-encoder
+RETRIEVAL_STRATEGIES: list[str] = ["vector", "BM25+vector", "BM25+vector+rerank"]
+# Free, local, multilingual (incl. German) cross-encoder; downloaded (~2.3 GB) on first use, runs on CPU.
+RERANKER_MODEL: str = "BAAI/bge-reranker-v2-m3"
+RERANK_CANDIDATES: int = 20
 
 CHROMA_PERSIST_ROOT: Path = Path("chroma_db")
 UPLOAD_DIR: Path = Path("uploaded_pdfs")

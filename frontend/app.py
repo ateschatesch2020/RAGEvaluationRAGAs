@@ -16,10 +16,19 @@ from backend.config import (
     EVALUATOR_MODELS,
     GENERATION_MODELS,
     LANGUAGES,
+    RETRIEVAL_STRATEGIES,
+    TESTSET_SIZE,
+    TESTSET_SIZE_MAX,
+    TESTSET_SIZE_MIN,
     UPLOAD_DIR,
     load_and_validate_config,
 )
-from backend.orchestrator import generate_testset_for_pdf, run_chunking_comparison, run_comparison
+from backend.orchestrator import (
+    evaluate_answers,
+    generate_chunking_answers,
+    generate_comparison_answers,
+    generate_testset_for_pdf,
+)
 from backend.testset_io import load_session, save_session
 
 load_and_validate_config()
@@ -44,12 +53,20 @@ def save_uploaded_pdf(file_path: str) -> str:
     return str(destination)
 
 
-def generate_testset_step(file_path: str, language: str = "English", progress: gr.Progress = gr.Progress()):
+def generate_testset_step(
+    file_path: str,
+    language: str = "English",
+    testset_size: int = TESTSET_SIZE,
+    progress: gr.Progress = gr.Progress(),
+):
     if not file_path:
         raise gr.Error("Please upload a PDF file first.")
     saved_path = save_uploaded_pdf(file_path)
     testset_df, cleaned_text = generate_testset_for_pdf(
-        saved_path, language, progress_callback=lambda fraction, desc: progress(fraction, desc=desc)
+        saved_path,
+        language,
+        int(testset_size),
+        progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
     # Suffix non-English sessions so they don't overwrite the English testset of the same PDF.
     session_name = Path(file_path).stem if language == "English" else f"{Path(file_path).stem}_{language.lower()}"
@@ -73,31 +90,34 @@ def approve_testset_step(edited_testset_df: pd.DataFrame):
     return edited_testset_df, gr.Button(visible=True)
 
 
-def run_comparison_step(
+def generate_answers_step(
     approved_testset_df: pd.DataFrame,
     cleaned_text: str,
     selected_embedding_models: list[str],
     selected_generation_labels: list[str],
     language: str,
-    evaluator_model: str,
+    selected_retrieval_strategies: list[str],
     progress: gr.Progress = gr.Progress(),
-) -> tuple[str, str]:
+):
     if not selected_embedding_models:
         raise gr.Error("Please select at least one embedding model.")
     if not selected_generation_labels:
         raise gr.Error("Please select at least one generation model.")
-    return run_comparison(
+    if not selected_retrieval_strategies:
+        raise gr.Error("Please select at least one retrieval strategy.")
+    run, answers_html, answers_pdf = generate_comparison_answers(
         approved_testset_df,
         cleaned_text,
         selected_embedding_models=selected_embedding_models,
         selected_generation_labels=selected_generation_labels,
         language=language,
-        evaluator_model=evaluator_model,
+        selected_retrieval_strategies=selected_retrieval_strategies,
         progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
+    return run, answers_html, answers_pdf, gr.Button(visible=True), "", None
 
 
-def run_chunking_comparison_step(
+def generate_chunking_answers_step(
     approved_testset_df: pd.DataFrame,
     cleaned_text: str,
     embedding_model: str,
@@ -105,14 +125,13 @@ def run_chunking_comparison_step(
     chunk_size: int,
     chunk_overlap: int,
     language: str,
-    evaluator_model: str,
     progress: gr.Progress = gr.Progress(),
-) -> tuple[str, str]:
+):
     if not embedding_model:
         raise gr.Error("Please select an embedding model.")
     if not generation_label:
         raise gr.Error("Please select a generation model.")
-    return run_chunking_comparison(
+    run, answers_html, answers_pdf = generate_chunking_answers(
         approved_testset_df,
         cleaned_text,
         embedding_model=embedding_model,
@@ -120,6 +139,22 @@ def run_chunking_comparison_step(
         chunk_overlap=int(chunk_overlap),
         selected_generation_labels=[generation_label],
         language=language,
+        progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
+    )
+    return run, answers_html, answers_pdf, gr.Button(visible=True), "", None
+
+
+def evaluate_answers_step(
+    run: dict,
+    approved_testset_df: pd.DataFrame,
+    evaluator_model: str,
+    progress: gr.Progress = gr.Progress(),
+) -> tuple[str, str]:
+    if not run:
+        raise gr.Error("Please generate answers first.")
+    return evaluate_answers(
+        run,
+        approved_testset_df,
         evaluator_model=evaluator_model,
         progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
@@ -190,6 +225,12 @@ def build_app() -> gr.Blocks:
                     value=DEFAULT_EMBEDDING_MODELS,
                     label="Embedding models to compare",
                 )
+                retrieval_checkboxes = gr.CheckboxGroup(
+                    choices=RETRIEVAL_STRATEGIES,
+                    value=RETRIEVAL_STRATEGIES,
+                    label="Retrieval strategies to compare",
+                    info="Each strategy passes the same number of chunks to the model. The reranker runs locally (first use downloads ~2.3 GB).",
+                )
                 generation_checkboxes = gr.CheckboxGroup(
                     choices=list(GENERATION_MODELS.keys()),
                     value=DEFAULT_GENERATION_MODELS,
@@ -208,6 +249,14 @@ def build_app() -> gr.Blocks:
                 load_checkbox_1 = gr.Checkbox(label="Load from saved testset file", value=False)
                 with gr.Column(visible=True) as generate_col_1:
                     file_input_1 = gr.File(label="Upload PDF", file_types=[".pdf"], type="filepath")
+                    testset_size_slider_1 = gr.Slider(
+                        minimum=TESTSET_SIZE_MIN,
+                        maximum=TESTSET_SIZE_MAX,
+                        step=1,
+                        value=TESTSET_SIZE,
+                        label="Number of test questions",
+                        info="More questions give more reliable scores but cost more (every pipeline answers and is evaluated on each).",
+                    )
                     generate_button_1 = gr.Button("Generate Test Questions")
                     save_path_display_1 = gr.Textbox(label="Saved to", interactive=False, visible=False)
                 with gr.Column(visible=False) as load_col_1:
@@ -218,9 +267,13 @@ def build_app() -> gr.Blocks:
                 with gr.Accordion("Generated Test Questions", open=True):
                     testset_dataframe_1 = gr.Dataframe(headers=["user_input", "reference"], interactive=True)
                     approve_button_1 = gr.Button("Approve Test Questions", visible=False)
-                run_button_1 = gr.Button("Run Comparison", visible=False)
+                run_button_1 = gr.Button("Generate Answers", visible=False)
+                answers_html_1 = gr.HTML(label="Answers")
+                answers_pdf_1 = gr.File(label="Download answers as PDF (before evaluation)")
+                evaluate_button_1 = gr.Button("Approve Answers & Run Evaluation", visible=False, variant="primary")
                 results_html_1 = gr.HTML(label="Results")
                 results_pdf_1 = gr.File(label="Download results as PDF")
+                run_state_1 = gr.State()
 
                 cleaned_text_state_1 = gr.State()
                 approved_testset_state_1 = gr.State()
@@ -232,7 +285,7 @@ def build_app() -> gr.Blocks:
                 )
                 generate_button_1.click(
                     fn=generate_testset_step,
-                    inputs=[file_input_1, language_radio_1],
+                    inputs=[file_input_1, language_radio_1, testset_size_slider_1],
                     outputs=[testset_dataframe_1, cleaned_text_state_1, approve_button_1, save_path_display_1],
                 )
                 load_button_1.click(
@@ -246,15 +299,20 @@ def build_app() -> gr.Blocks:
                     outputs=[approved_testset_state_1, run_button_1],
                 )
                 run_button_1.click(
-                    fn=run_comparison_step,
+                    fn=generate_answers_step,
                     inputs=[
                         approved_testset_state_1,
                         cleaned_text_state_1,
                         embedding_checkboxes,
                         generation_checkboxes,
                         language_radio_1,
-                        evaluator_dropdown_1,
+                        retrieval_checkboxes,
                     ],
+                    outputs=[run_state_1, answers_html_1, answers_pdf_1, evaluate_button_1, results_html_1, results_pdf_1],
+                )
+                evaluate_button_1.click(
+                    fn=evaluate_answers_step,
+                    inputs=[run_state_1, approved_testset_state_1, evaluator_dropdown_1],
                     outputs=[results_html_1, results_pdf_1],
                 )
 
@@ -291,6 +349,14 @@ def build_app() -> gr.Blocks:
                 load_checkbox_2 = gr.Checkbox(label="Load from saved testset file", value=False)
                 with gr.Column(visible=True) as generate_col_2:
                     file_input_2 = gr.File(label="Upload PDF", file_types=[".pdf"], type="filepath")
+                    testset_size_slider_2 = gr.Slider(
+                        minimum=TESTSET_SIZE_MIN,
+                        maximum=TESTSET_SIZE_MAX,
+                        step=1,
+                        value=TESTSET_SIZE,
+                        label="Number of test questions",
+                        info="More questions give more reliable scores but cost more (every pipeline answers and is evaluated on each).",
+                    )
                     generate_button_2 = gr.Button("Generate Test Questions")
                     save_path_display_2 = gr.Textbox(label="Saved to", interactive=False, visible=False)
                 with gr.Column(visible=False) as load_col_2:
@@ -301,9 +367,15 @@ def build_app() -> gr.Blocks:
                 with gr.Accordion("Generated Test Questions", open=True):
                     testset_dataframe_2 = gr.Dataframe(headers=["user_input", "reference"], interactive=True)
                     approve_button_2 = gr.Button("Approve Test Questions", visible=False)
-                chunking_run_button = gr.Button("Run Chunking Comparison", visible=False)
+                chunking_run_button = gr.Button("Generate Answers", visible=False)
+                chunking_answers_html = gr.HTML(label="Answers")
+                chunking_answers_pdf = gr.File(label="Download answers as PDF (before evaluation)")
+                chunking_evaluate_button = gr.Button(
+                    "Approve Answers & Run Evaluation", visible=False, variant="primary"
+                )
                 chunking_results_html = gr.HTML(label="Results")
                 chunking_results_pdf = gr.File(label="Download results as PDF")
+                run_state_2 = gr.State()
 
                 cleaned_text_state_2 = gr.State()
                 approved_testset_state_2 = gr.State()
@@ -315,7 +387,7 @@ def build_app() -> gr.Blocks:
                 )
                 generate_button_2.click(
                     fn=generate_testset_step,
-                    inputs=[file_input_2, language_radio_2],
+                    inputs=[file_input_2, language_radio_2, testset_size_slider_2],
                     outputs=[testset_dataframe_2, cleaned_text_state_2, approve_button_2, save_path_display_2],
                 )
                 load_button_2.click(
@@ -329,7 +401,7 @@ def build_app() -> gr.Blocks:
                     outputs=[approved_testset_state_2, chunking_run_button],
                 )
                 chunking_run_button.click(
-                    fn=run_chunking_comparison_step,
+                    fn=generate_chunking_answers_step,
                     inputs=[
                         approved_testset_state_2,
                         cleaned_text_state_2,
@@ -338,8 +410,19 @@ def build_app() -> gr.Blocks:
                         chunk_size_slider,
                         chunk_overlap_slider,
                         language_radio_2,
-                        evaluator_dropdown_2,
                     ],
+                    outputs=[
+                        run_state_2,
+                        chunking_answers_html,
+                        chunking_answers_pdf,
+                        chunking_evaluate_button,
+                        chunking_results_html,
+                        chunking_results_pdf,
+                    ],
+                )
+                chunking_evaluate_button.click(
+                    fn=evaluate_answers_step,
+                    inputs=[run_state_2, approved_testset_state_2, evaluator_dropdown_2],
                     outputs=[chunking_results_html, chunking_results_pdf],
                 )
 

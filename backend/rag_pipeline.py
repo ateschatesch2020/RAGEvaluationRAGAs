@@ -1,14 +1,13 @@
-"""Retrieval + generation for a single (embedding_model, generation_model) pipeline."""
+"""Generation for a single (retrieval setup, generation_model) pipeline from already-retrieved chunks."""
 
-from langchain_core.vectorstores import VectorStoreRetriever
+from langchain_core.documents import Document
 from langchain_openai import ChatOpenAI
 
 
 def answer_question(
-    question: str, retriever: VectorStoreRetriever, generation_config: dict[str, str], language: str = "English"
+    question: str, docs: list[Document], generation_config: dict[str, str], language: str = "English"
 ) -> dict:
-    """Retrieve relevant chunks for the question and generate an answer using the given generation model config (model/base_url/api_key), returning a dict with the question, retrieved contexts, and answer."""
-    docs = retriever.invoke(question)
+    """Generate an answer from the given retrieved chunks using the given generation model config (model/base_url/api_key), returning a dict with the question, retrieved contexts, and answer."""
     context_text = "\n\n".join(doc.page_content for doc in docs)
     llm = ChatOpenAI(
         model=generation_config["model"],
@@ -31,7 +30,12 @@ def answer_question(
 
 
 def run_pipeline(
-    questions: list[str], retriever: VectorStoreRetriever, generation_config: dict[str, str], language: str = "English"
+    questions: list[str], contexts: list[list[Document]], generation_config: dict[str, str], language: str = "English"
 ) -> list[dict]:
-    """Run answer_question for every test question against this pipeline's retriever and generation model config, returning the list of result records."""
-    return [answer_question(question, retriever, generation_config, language) for question in questions]
+    """Run answer_question for every test question with its retrieved chunks (contexts[i] belongs to questions[i]), returning the list of result records.
+
+    Retrieval is done once per retrieval setup by the caller and shared across generation models.
+    """
+    return [
+        answer_question(question, docs, generation_config, language) for question, docs in zip(questions, contexts)
+    ]

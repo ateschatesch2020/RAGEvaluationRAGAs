@@ -76,8 +76,12 @@ def evaluate_pipeline(
     testset_df: pd.DataFrame,
     language: str = "English",
     evaluator_model: str = EVALUATOR_MODEL,
-) -> dict:
-    """Run RAGAs evaluate() with faithfulness, answer relevancy, context precision, and context recall for one pipeline, returning a dict of metric_name -> score."""
+) -> tuple[dict, pd.DataFrame]:
+    """Run RAGAs evaluate() with faithfulness, answer relevancy, context precision, and context recall for one pipeline.
+
+    Returns (metric_name -> mean score, per-question DataFrame with user_input, reference,
+    response and each metric's score), the latter in the same order as pipeline_results.
+    """
     eval_dataset = build_evaluation_dataset(pipeline_results, testset_df)
     result = evaluate(
         dataset=eval_dataset,
@@ -86,7 +90,8 @@ def evaluate_pipeline(
     )
     scores_df = result.to_pandas()
     metric_columns = [col for col in scores_df.columns if col not in eval_dataset.to_pandas().columns]
-    return {metric: scores_df[metric].mean() for metric in metric_columns}
+    per_question_df = scores_df[["user_input", "reference", "response", *metric_columns]]
+    return {metric: scores_df[metric].mean() for metric in metric_columns}, per_question_df
 
 
 def aggregate_results(
@@ -159,3 +164,35 @@ def render_results_as_html(results_df: pd.DataFrame) -> str:
         )
     )
     return styled.to_html()
+
+
+def format_question_scores(row: pd.Series) -> list[str]:
+    """Return 'metric: score' strings for one per-question row (all columns except question/reference/response)."""
+    return [
+        f"{name}: {value:.2f}" if pd.notna(value) else f"{name}: -"
+        for name, value in row.drop(["user_input", "reference", "response"]).items()
+    ]
+
+
+def render_answers_as_html(details_by_pipeline: dict[str, pd.DataFrame]) -> str:
+    """Render each test question as a collapsible section with its reference answer and every pipeline's answer and per-question scores."""
+    if not details_by_pipeline:
+        return ""
+    first_df = next(iter(details_by_pipeline.values()))
+    cell_style = "border:1px solid #8884;padding:6px;vertical-align:top;text-align:left"
+    sections = []
+    for i, (question, reference) in enumerate(zip(first_df["user_input"], first_df["reference"])):
+        rows = "".join(
+            f"<tr><td style='{cell_style}'>{html.escape(name)}</td>"
+            f"<td style='{cell_style};white-space:pre-wrap'>{html.escape(str(df['response'].iloc[i]))}</td>"
+            f"<td style='{cell_style};white-space:nowrap'>{'<br>'.join(map(html.escape, format_question_scores(df.iloc[i]))) or 'not evaluated yet'}</td></tr>"
+            for name, df in details_by_pipeline.items()
+        )
+        sections.append(
+            f"<details><summary><b>Q{i + 1}:</b> {html.escape(str(question))}</summary>"
+            f"<p><b>Reference answer:</b> {html.escape(str(reference))}</p>"
+            f"<table style='width:100%;border-collapse:collapse'>"
+            f"<tr><th style='{cell_style};width:20%'>Pipeline</th><th style='{cell_style}'>Answer</th>"
+            f"<th style='{cell_style};width:20%'>Scores</th></tr>{rows}</table></details>"
+        )
+    return "<h3>Answers per question</h3>" + "".join(sections)
