@@ -31,21 +31,22 @@ EMBEDDING_MODELS: list[str] = [
 # OpenRouter. "anthropic/claude-3.5-sonnet" was removed -- OpenRouter
 # reported "No endpoints found" for it.
 GENERATION_MODELS: dict[str, dict[str, str]] = {
-    "GPT-4o Mini": {"model": "openai/gpt-4o-mini", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "GPT-5.4 Nano": {"model": "openai/gpt-5.4-nano", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "GPT-4.1 Mini": {"model": "openai/gpt-4.1-mini", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "GPT-5.4 Mini": {"model": "openai/gpt-5.4-mini", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "minimax/minimax-m2.7": {"model": "minimax/minimax-m2.7", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "GLM 5.2": {"model": "z-ai/glm-5.2", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "DeepSeek V4 Flash": {"model": "deepseek/deepseek-v4-flash", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "Qwen4 35B A3B": {"model": "qwen/qwen4-35b-a3b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "Qwen3.6 35B A3B": {"model": "qwen/qwen3.6-35b-a3b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "Qwen3.8 Flash": {"model": "qwen/qwen3.8-flash", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "Qwen3.5 122B A10B": {"model": "qwen/qwen3.5-122b-a10b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "DeepSeek V4 Flash 0731": {"model": "deepseek/deepseek-v4-flash-0731", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "Qwen3.8 27B": {"model": "qwen/qwen3.8-27b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "GLM 5.3": {"model": "z-ai/glm-5.3", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
-    "Gemma 4 31B": {"model": "google/gemma-4-31b-it", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "GPT-4o Mini (undisclosed)": {"model": "openai/gpt-4o-mini", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "GPT-5.4 Nano (undisclosed)": {"model": "openai/gpt-5.4-nano", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "GPT-4.1 Mini (undisclosed)": {"model": "openai/gpt-4.1-mini", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "GPT-5.4 Mini (undisclosed)": {"model": "openai/gpt-5.4-mini", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "minimax/minimax-m2.7 (MoE)": {"model": "minimax/minimax-m2.7", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "GLM 5.2 (MoE)": {"model": "z-ai/glm-5.2", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "DeepSeek V4 Flash (MoE)": {"model": "deepseek/deepseek-v4-flash", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Qwen4 35B A3B (MoE)": {"model": "qwen/qwen4-35b-a3b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Qwen3.6 35B A3B (MoE)": {"model": "qwen/qwen3.6-35b-a3b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Qwen3.8 Flash (MoE)": {"model": "qwen/qwen3.8-flash", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Qwen3.5 122B A10B (MoE)": {"model": "qwen/qwen3.5-122b-a10b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "DeepSeek V4 Flash 0731 (MoE)": {"model": "deepseek/deepseek-v4-flash-0731", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Qwen3.8 27B (Dense)": {"model": "qwen/qwen3.8-27b", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "GLM 5.3 (MoE)": {"model": "z-ai/glm-5.3", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Gemma 4 31B (Dense)": {"model": "google/gemma-4-31b-it", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
+    "Gemma 4 26B A4B (MoE)": {"model": "google/gemma-4-26b-a4b-it", "base_url": OPENROUTER_BASE_URL, "api_key": OPENROUTER_API_KEY},
 }
 
 # Single fixed model used for the one-time text cleanup pass.
@@ -54,6 +55,16 @@ PREPROCESSING_MODEL: str = "openai/gpt-4o-mini"
 # Models used internally by RAGAs for testset generation and evaluation.
 EVALUATOR_MODEL: str = "openai/gpt-4o-mini"
 EVALUATOR_EMBEDDING_MODEL: str = "openai/text-embedding-3-small"
+
+# Judge models selectable in the UI for RAGAs scoring (first = default, cheapest).
+# Testset generation always uses EVALUATOR_MODEL.
+EVALUATOR_MODELS: list[str] = [
+    EVALUATOR_MODEL,
+    "openai/gpt-6.3-astra",
+    "openai/gpt-6.2-astra",
+    "anthropic/claude-opus-5.6",
+    "anthropic/claude-sonnet-5.6",
+]
 
 # Languages selectable in the UI for test questions, references, and answers.
 LANGUAGES: list[str] = ["English", "German"]

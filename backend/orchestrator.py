@@ -70,6 +70,7 @@ def run_comparison(
     selected_embedding_models: Optional[list[str]] = None,
     selected_generation_labels: Optional[list[str]] = None,
     language: str = "English",
+    evaluator_model: str = EVALUATOR_MODEL,
     progress_callback: ProgressCallback = None,
 ) -> tuple[str, str]:
     """Run every embedding x generation pipeline against the given testset/cleaned text, evaluate, and return the rendered results HTML and a PDF report path.
@@ -110,7 +111,7 @@ def run_comparison(
             )
             try:
                 pipeline_results = run_pipeline(questions, retriever, generation_config, language)
-                scores = evaluate_pipeline(pipeline_results, testset_df, language)
+                scores = evaluate_pipeline(pipeline_results, testset_df, language, evaluator_model)
                 all_scores[(embedding_model, generation_label)] = scores
             except Exception as e:
                 failures.append((f"{embedding_model} / {generation_label}", str(e)))
@@ -130,7 +131,7 @@ def run_comparison(
             f"Test questions: {len(questions)} (language: {language})",
             f"Embedding models: {', '.join(embedding_models)}",
             f"Generation models: {', '.join(generation_models)}",
-            f"Evaluated with RAGAs, judge model: {EVALUATOR_MODEL}",
+            f"Evaluated with RAGAs, judge model: {evaluator_model}",
         ],
     )
 
@@ -146,6 +147,7 @@ def run_chunking_comparison(
     chunk_overlap: int,
     selected_generation_labels: Optional[list[str]] = None,
     language: str = "English",
+    evaluator_model: str = EVALUATOR_MODEL,
     progress_callback: ProgressCallback = None,
 ) -> tuple[str, str]:
     """Run semantic and recursive chunking pipelines against the given testset and return a rendered comparison HTML table and a PDF report path."""
@@ -187,7 +189,7 @@ def run_chunking_comparison(
             )
             try:
                 pipeline_results = run_pipeline(questions, retriever, gen_config, language)
-                scores = evaluate_pipeline(pipeline_results, testset_df, language)
+                scores = evaluate_pipeline(pipeline_results, testset_df, language, evaluator_model)
                 all_scores[(strategy_name, gen_label)] = scores
             except Exception as e:
                 failures.append((f"{strategy_name} / {gen_label}", str(e)))
@@ -208,7 +210,7 @@ def run_chunking_comparison(
             f"Embedding model: {embedding_model}",
             f"Generation model(s): {', '.join(generation_models)}",
             f"Chunking strategies: {', '.join(strategies)}",
-            f"Evaluated with RAGAs, judge model: {EVALUATOR_MODEL}",
+            f"Evaluated with RAGAs, judge model: {evaluator_model}",
         ],
     )
     _report(progress_callback, 1.0, "Done.")

@@ -6,7 +6,7 @@ from pathlib import Path
 import gradio as gr
 import pandas as pd
 
-from backend.config import EMBEDDING_MODELS, GENERATION_MODELS, LANGUAGES, UPLOAD_DIR, load_and_validate_config
+from backend.config import EMBEDDING_MODELS, EVALUATOR_MODELS, GENERATION_MODELS, LANGUAGES, UPLOAD_DIR, load_and_validate_config
 from backend.orchestrator import generate_testset_for_pdf, run_chunking_comparison, run_comparison
 from backend.testset_io import load_session, save_session
 
@@ -56,6 +56,7 @@ def run_comparison_step(
     selected_embedding_models: list[str],
     selected_generation_labels: list[str],
     language: str,
+    evaluator_model: str,
     progress: gr.Progress = gr.Progress(),
 ) -> tuple[str, str]:
     if not selected_embedding_models:
@@ -68,6 +69,7 @@ def run_comparison_step(
         selected_embedding_models=selected_embedding_models,
         selected_generation_labels=selected_generation_labels,
         language=language,
+        evaluator_model=evaluator_model,
         progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
 
@@ -80,6 +82,7 @@ def run_chunking_comparison_step(
     chunk_size: int,
     chunk_overlap: int,
     language: str,
+    evaluator_model: str,
     progress: gr.Progress = gr.Progress(),
 ) -> tuple[str, str]:
     if not embedding_model:
@@ -94,6 +97,7 @@ def run_chunking_comparison_step(
         chunk_overlap=int(chunk_overlap),
         selected_generation_labels=[generation_label],
         language=language,
+        evaluator_model=evaluator_model,
         progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
 
@@ -171,6 +175,9 @@ def build_app() -> gr.Blocks:
                 language_radio_1 = gr.Radio(
                     choices=LANGUAGES, value=LANGUAGES[0], label="Language (test questions, references, answers)"
                 )
+                evaluator_dropdown_1 = gr.Dropdown(
+                    choices=EVALUATOR_MODELS, value=EVALUATOR_MODELS[0], label="Evaluator (judge) model"
+                )
 
                 load_checkbox_1 = gr.Checkbox(label="Load from saved testset file", value=False)
                 with gr.Column(visible=True) as generate_col_1:
@@ -220,6 +227,7 @@ def build_app() -> gr.Blocks:
                         embedding_checkboxes,
                         generation_checkboxes,
                         language_radio_1,
+                        evaluator_dropdown_1,
                     ],
                     outputs=[results_html_1, results_pdf_1],
                 )
@@ -246,6 +254,9 @@ def build_app() -> gr.Blocks:
                     chunk_overlap_slider = gr.Slider(minimum=0, maximum=300, step=10, value=60, label="Chunk overlap")
                 language_radio_2 = gr.Radio(
                     choices=LANGUAGES, value=LANGUAGES[0], label="Language (test questions, references, answers)"
+                )
+                evaluator_dropdown_2 = gr.Dropdown(
+                    choices=EVALUATOR_MODELS, value=EVALUATOR_MODELS[0], label="Evaluator (judge) model"
                 )
 
                 load_checkbox_2 = gr.Checkbox(label="Load from saved testset file", value=False)
@@ -298,6 +309,7 @@ def build_app() -> gr.Blocks:
                         chunk_size_slider,
                         chunk_overlap_slider,
                         language_radio_2,
+                        evaluator_dropdown_2,
                     ],
                     outputs=[chunking_results_html, chunking_results_pdf],
                 )

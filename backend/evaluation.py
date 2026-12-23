@@ -14,11 +14,11 @@ from ragas.metrics import Faithfulness, LLMContextPrecisionWithReference, LLMCon
 
 from backend.config import EVALUATOR_EMBEDDING_MODEL, EVALUATOR_MODEL, OPENROUTER_API_KEY, OPENROUTER_BASE_URL
 
-_metrics_by_language: dict[str, list] = {}
+_metrics_cache: dict[tuple[str, str], list] = {}
 
 
-def _get_metrics(language: str = "English") -> list:
-    """Lazily build the RAGAs evaluator LLM/embeddings and metric instances on first use per language.
+def _get_metrics(language: str = "English", evaluator_model: str = EVALUATOR_MODEL) -> list:
+    """Lazily build the RAGAs evaluator LLM/embeddings and metric instances on first use per (language, evaluator model).
 
     For non-English languages, each metric's prompts are adapted to that language
     (one-time LLM calls, cached for the process lifetime).
@@ -28,9 +28,10 @@ def _get_metrics(language: str = "English") -> list:
     clear error message instead of a confusing error from an eagerly-constructed
     OpenAI client.
     """
-    if language not in _metrics_by_language:
+    cache_key = (language, evaluator_model)
+    if cache_key not in _metrics_cache:
         evaluator_llm = LangchainLLMWrapper(
-            ChatOpenAI(model=EVALUATOR_MODEL, api_key=OPENROUTER_API_KEY, base_url=OPENROUTER_BASE_URL)
+            ChatOpenAI(model=evaluator_model, api_key=OPENROUTER_API_KEY, base_url=OPENROUTER_BASE_URL)
         )
         evaluator_embeddings = LangchainEmbeddingsWrapper(
             OpenAIEmbeddings(model=EVALUATOR_EMBEDDING_MODEL, api_key=OPENROUTER_API_KEY, base_url=OPENROUTER_BASE_URL)
@@ -44,8 +45,8 @@ def _get_metrics(language: str = "English") -> list:
         if language != "English":
             for metric in metrics:
                 metric.set_prompts(**asyncio.run(metric.adapt_prompts(language.lower(), llm=evaluator_llm)))
-        _metrics_by_language[language] = metrics
-    return _metrics_by_language[language]
+        _metrics_cache[cache_key] = metrics
+    return _metrics_cache[cache_key]
 
 
 def build_evaluation_dataset(pipeline_results: list[dict], testset_df: pd.DataFrame) -> EvaluationDataset:
@@ -58,10 +59,15 @@ def build_evaluation_dataset(pipeline_results: list[dict], testset_df: pd.DataFr
     return EvaluationDataset.from_list(records)
 
 
-def evaluate_pipeline(pipeline_results: list[dict], testset_df: pd.DataFrame, language: str = "English") -> dict:
+def evaluate_pipeline(
+    pipeline_results: list[dict],
+    testset_df: pd.DataFrame,
+    language: str = "English",
+    evaluator_model: str = EVALUATOR_MODEL,
+) -> dict:
     """Run RAGAs evaluate() with faithfulness, answer relevancy, context precision, and context recall for one pipeline, returning a dict of metric_name -> score."""
     eval_dataset = build_evaluation_dataset(pipeline_results, testset_df)
-    result = evaluate(dataset=eval_dataset, metrics=_get_metrics(language))
+    result = evaluate(dataset=eval_dataset, metrics=_get_metrics(language, evaluator_model))
     scores_df = result.to_pandas()
     metric_columns = [col for col in scores_df.columns if col not in eval_dataset.to_pandas().columns]
     return {metric: scores_df[metric].mean() for metric in metric_columns}
