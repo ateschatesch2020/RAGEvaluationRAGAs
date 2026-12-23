@@ -56,6 +56,13 @@ PREPROCESSING_MODEL: str = "openai/gpt-4o-mini"
 EVALUATOR_MODEL: str = "openai/gpt-4o-mini"
 EVALUATOR_EMBEDDING_MODEL: str = "openai/text-embedding-3-small"
 
+# Caps for RAGAs judge calls. OpenRouter reserves each in-flight request's
+# worst-case cost against the credit balance; without a max_tokens cap and with
+# many concurrent jobs, expensive judges hit 402 "in_flight_budget_exhausted"
+# (and providers return 429), which RAGAs silently turns into NaN scores.
+EVALUATOR_MAX_TOKENS: int = 4096
+EVALUATOR_MAX_WORKERS: int = 4
+
 # Judge models selectable in the UI for RAGAs scoring (first = default, cheapest).
 # Testset generation always uses EVALUATOR_MODEL.
 EVALUATOR_MODELS: list[str] = [
@@ -64,10 +71,38 @@ EVALUATOR_MODELS: list[str] = [
     "openai/gpt-6.2-astra",
     "anthropic/claude-opus-5.6",
     "anthropic/claude-sonnet-5.6",
+    # Smaller, cheaper recent models.
+    "openai/gpt-6.1-terra",
+    "openai/gpt-6-luna",
+    "anthropic/claude-haiku-5.5",
 ]
+
+# OpenRouter list prices (USD per 1M tokens: input, output) shown in the UI.
+# Checked 2026-12-23 -- update by hand when prices change.
+EVALUATOR_MODEL_PRICES: dict[str, tuple[float, float]] = {
+    "openai/gpt-4o-mini": (0.15, 0.60),
+    "openai/gpt-6.3-astra": (8.00, 40.00),
+    "openai/gpt-6.2-astra": (8.00, 40.00),
+    "anthropic/claude-opus-5.6": (4.00, 20.00),
+    "anthropic/claude-sonnet-5.6": (2.00, 10.00),
+    "openai/gpt-6.1-terra": (1.00, 5.00),
+    "openai/gpt-6-luna": (0.10, 0.50),
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
+}
 
 # Languages selectable in the UI for test questions, references, and answers.
 LANGUAGES: list[str] = ["English", "German"]
+
+# Pre-selected values in the UI.
+DEFAULT_EMBEDDING_MODELS: list[str] = ["baai/bge-m3"]
+DEFAULT_GENERATION_MODELS: list[str] = [
+    "Qwen4 35B A3B (MoE)",
+    "Qwen3.8 Flash (MoE)",
+    "Qwen3.8 27B (Dense)",
+    "Gemma 4 31B (Dense)",
+]
+DEFAULT_LANGUAGE: str = "German"
+DEFAULT_EVALUATOR_MODEL: str = "anthropic/claude-sonnet-5.6"
 
 # Number of synthetic question/ground-truth pairs to auto-generate per PDF.
 TESTSET_SIZE: int = 8

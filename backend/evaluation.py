@@ -7,12 +7,19 @@ import html
 
 import pandas as pd
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from ragas import EvaluationDataset, evaluate
+from ragas import EvaluationDataset, RunConfig, evaluate
 from ragas.embeddings import LangchainEmbeddingsWrapper
 from ragas.llms import LangchainLLMWrapper
 from ragas.metrics import Faithfulness, LLMContextPrecisionWithReference, LLMContextRecall, ResponseRelevancy
 
-from backend.config import EVALUATOR_EMBEDDING_MODEL, EVALUATOR_MODEL, OPENROUTER_API_KEY, OPENROUTER_BASE_URL
+from backend.config import (
+    EVALUATOR_EMBEDDING_MODEL,
+    EVALUATOR_MAX_TOKENS,
+    EVALUATOR_MAX_WORKERS,
+    EVALUATOR_MODEL,
+    OPENROUTER_API_KEY,
+    OPENROUTER_BASE_URL,
+)
 
 _metrics_cache: dict[tuple[str, str], list] = {}
 
@@ -31,7 +38,12 @@ def _get_metrics(language: str = "English", evaluator_model: str = EVALUATOR_MOD
     cache_key = (language, evaluator_model)
     if cache_key not in _metrics_cache:
         evaluator_llm = LangchainLLMWrapper(
-            ChatOpenAI(model=evaluator_model, api_key=OPENROUTER_API_KEY, base_url=OPENROUTER_BASE_URL)
+            ChatOpenAI(
+                model=evaluator_model,
+                api_key=OPENROUTER_API_KEY,
+                base_url=OPENROUTER_BASE_URL,
+                max_tokens=EVALUATOR_MAX_TOKENS,
+            )
         )
         evaluator_embeddings = LangchainEmbeddingsWrapper(
             OpenAIEmbeddings(model=EVALUATOR_EMBEDDING_MODEL, api_key=OPENROUTER_API_KEY, base_url=OPENROUTER_BASE_URL)
@@ -67,7 +79,11 @@ def evaluate_pipeline(
 ) -> dict:
     """Run RAGAs evaluate() with faithfulness, answer relevancy, context precision, and context recall for one pipeline, returning a dict of metric_name -> score."""
     eval_dataset = build_evaluation_dataset(pipeline_results, testset_df)
-    result = evaluate(dataset=eval_dataset, metrics=_get_metrics(language, evaluator_model))
+    result = evaluate(
+        dataset=eval_dataset,
+        metrics=_get_metrics(language, evaluator_model),
+        run_config=RunConfig(max_workers=EVALUATOR_MAX_WORKERS),
+    )
     scores_df = result.to_pandas()
     metric_columns = [col for col in scores_df.columns if col not in eval_dataset.to_pandas().columns]
     return {metric: scores_df[metric].mean() for metric in metric_columns}

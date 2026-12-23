@@ -6,13 +6,36 @@ from pathlib import Path
 import gradio as gr
 import pandas as pd
 
-from backend.config import EMBEDDING_MODELS, EVALUATOR_MODELS, GENERATION_MODELS, LANGUAGES, UPLOAD_DIR, load_and_validate_config
+from backend.config import (
+    DEFAULT_EMBEDDING_MODELS,
+    DEFAULT_EVALUATOR_MODEL,
+    DEFAULT_GENERATION_MODELS,
+    DEFAULT_LANGUAGE,
+    EMBEDDING_MODELS,
+    EVALUATOR_MODEL_PRICES,
+    EVALUATOR_MODELS,
+    GENERATION_MODELS,
+    LANGUAGES,
+    UPLOAD_DIR,
+    load_and_validate_config,
+)
 from backend.orchestrator import generate_testset_for_pdf, run_chunking_comparison, run_comparison
 from backend.testset_io import load_session, save_session
 
 load_and_validate_config()
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _evaluator_label(model: str) -> str:
+    """Dropdown label showing the model with its input/output price per 1M tokens, if known."""
+    if model not in EVALUATOR_MODEL_PRICES:
+        return model
+    price_in, price_out = EVALUATOR_MODEL_PRICES[model]
+    return f"{model}  (${price_in:.2f} in / ${price_out:.2f} out per 1M tokens)"
+
+
+EVALUATOR_CHOICES = [(_evaluator_label(m), m) for m in EVALUATOR_MODELS]
 
 
 def save_uploaded_pdf(file_path: str) -> str:
@@ -164,19 +187,22 @@ def build_app() -> gr.Blocks:
                 )
                 embedding_checkboxes = gr.CheckboxGroup(
                     choices=EMBEDDING_MODELS,
-                    value=EMBEDDING_MODELS,
+                    value=DEFAULT_EMBEDDING_MODELS,
                     label="Embedding models to compare",
                 )
                 generation_checkboxes = gr.CheckboxGroup(
                     choices=list(GENERATION_MODELS.keys()),
-                    value=list(GENERATION_MODELS.keys()),
+                    value=DEFAULT_GENERATION_MODELS,
                     label="Generation models to compare",
                 )
                 language_radio_1 = gr.Radio(
-                    choices=LANGUAGES, value=LANGUAGES[0], label="Language (test questions, references, answers)"
+                    choices=LANGUAGES, value=DEFAULT_LANGUAGE, label="Language (test questions, references, answers)"
                 )
                 evaluator_dropdown_1 = gr.Dropdown(
-                    choices=EVALUATOR_MODELS, value=EVALUATOR_MODELS[0], label="Evaluator (judge) model"
+                    choices=EVALUATOR_CHOICES,
+                    value=DEFAULT_EVALUATOR_MODEL,
+                    label="Evaluator (judge) model",
+                    info="OpenRouter list prices as of 2026-12-23. Evaluation is input-heavy, so the input price drives cost.",
                 )
 
                 load_checkbox_1 = gr.Checkbox(label="Load from saved testset file", value=False)
@@ -239,7 +265,7 @@ def build_app() -> gr.Blocks:
                 )
                 chunking_embedding_dropdown = gr.Dropdown(
                     choices=EMBEDDING_MODELS,
-                    value=EMBEDDING_MODELS[0],
+                    value=DEFAULT_EMBEDDING_MODELS[0],
                     label="Embedding model",
                     multiselect=False,
                 )
@@ -253,10 +279,13 @@ def build_app() -> gr.Blocks:
                     chunk_size_slider = gr.Slider(minimum=100, maximum=2000, step=50, value=600, label="Chunk size")
                     chunk_overlap_slider = gr.Slider(minimum=0, maximum=300, step=10, value=60, label="Chunk overlap")
                 language_radio_2 = gr.Radio(
-                    choices=LANGUAGES, value=LANGUAGES[0], label="Language (test questions, references, answers)"
+                    choices=LANGUAGES, value=DEFAULT_LANGUAGE, label="Language (test questions, references, answers)"
                 )
                 evaluator_dropdown_2 = gr.Dropdown(
-                    choices=EVALUATOR_MODELS, value=EVALUATOR_MODELS[0], label="Evaluator (judge) model"
+                    choices=EVALUATOR_CHOICES,
+                    value=DEFAULT_EVALUATOR_MODEL,
+                    label="Evaluator (judge) model",
+                    info="OpenRouter list prices as of 2026-12-23. Evaluation is input-heavy, so the input price drives cost.",
                 )
 
                 load_checkbox_2 = gr.Checkbox(label="Load from saved testset file", value=False)
