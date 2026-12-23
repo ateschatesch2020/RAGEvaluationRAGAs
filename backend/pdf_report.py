@@ -50,6 +50,8 @@ def _answer_pages(pdf: PdfPages, details_by_pipeline: dict[str, pd.DataFrame]) -
             if scores:
                 lines.append(("Scores: " + ", ".join(scores), 8, "normal"))
             lines.extend((paragraph, 9, "normal") for paragraph in str(df["response"].iloc[i]).splitlines())
+            if "sources" in df.columns:
+                lines.append((f"Sources: {df['sources'].iloc[i]}", 8, "normal"))
         _text_page(pdf, lines)
 
 

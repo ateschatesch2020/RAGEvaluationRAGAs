@@ -27,7 +27,8 @@ from backend.orchestrator import (
     evaluate_answers,
     generate_chunking_answers,
     generate_comparison_answers,
-    generate_testset_for_pdf,
+    generate_testset_for_pdfs,
+    prepare_own_answers,
 )
 from backend.testset_io import load_session, save_session
 
@@ -53,27 +54,45 @@ def save_uploaded_pdf(file_path: str) -> str:
     return str(destination)
 
 
+def add_documents_step(new_files: list[str], uploaded_paths: list[str], selected_paths: list[str]):
+    """Copy newly uploaded PDFs into UPLOAD_DIR and add them to the document list (and selection), keeping earlier uploads."""
+    uploaded_paths = list(uploaded_paths or [])
+    selected_paths = list(selected_paths or [])
+    for file_path in new_files or []:
+        saved_path = save_uploaded_pdf(file_path)
+        if saved_path not in uploaded_paths:
+            uploaded_paths.append(saved_path)
+        if saved_path not in selected_paths:
+            selected_paths.append(saved_path)
+    choices = [(Path(path).name, path) for path in uploaded_paths]
+    return uploaded_paths, gr.Dropdown(choices=choices, value=selected_paths)
+
+
 def generate_testset_step(
-    file_path: str,
+    file_paths: list[str],
     language: str = "English",
     testset_size: int = TESTSET_SIZE,
     progress: gr.Progress = gr.Progress(),
 ):
-    if not file_path:
-        raise gr.Error("Please upload a PDF file first.")
-    saved_path = save_uploaded_pdf(file_path)
-    testset_df, cleaned_text = generate_testset_for_pdf(
-        saved_path,
+    if not file_paths:
+        raise gr.Error("Please add at least one PDF file first.")
+    # file_paths are already saved into UPLOAD_DIR by add_documents_step.
+    testset_df, documents = generate_testset_for_pdfs(
+        file_paths,
         language,
         int(testset_size),
         progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
-    # Suffix non-English sessions so they don't overwrite the English testset of the same PDF.
-    session_name = Path(file_path).stem if language == "English" else f"{Path(file_path).stem}_{language.lower()}"
-    save_path = save_session(testset_df, cleaned_text, session_name)
+    session_name = Path(file_paths[0]).stem
+    if len(file_paths) > 1:
+        session_name += f"_and_{len(file_paths) - 1}_more"
+    # Suffix non-English sessions so they don't overwrite the English testset of the same PDF(s).
+    if language != "English":
+        session_name += f"_{language.lower()}"
+    save_path = save_session(testset_df, documents, session_name)
     return (
         testset_df[["user_input", "reference"]],
-        cleaned_text,
+        documents,
         gr.Button(visible=True),
         gr.Textbox(value=save_path, visible=True),
     )
@@ -82,8 +101,8 @@ def generate_testset_step(
 def load_testset_step(file_path: str):
     if not file_path:
         raise gr.Error("Please select a saved testset file.")
-    testset_df, cleaned_text = load_session(file_path)
-    return testset_df[["user_input", "reference"]], cleaned_text, gr.Button(visible=True)
+    testset_df, documents = load_session(file_path)
+    return testset_df[["user_input", "reference"]], documents, gr.Button(visible=True)
 
 
 def approve_testset_step(edited_testset_df: pd.DataFrame):
@@ -92,7 +111,7 @@ def approve_testset_step(edited_testset_df: pd.DataFrame):
 
 def generate_answers_step(
     approved_testset_df: pd.DataFrame,
-    cleaned_text: str,
+    documents: dict[str, str],
     selected_embedding_models: list[str],
     selected_generation_labels: list[str],
     language: str,
@@ -107,7 +126,7 @@ def generate_answers_step(
         raise gr.Error("Please select at least one retrieval strategy.")
     run, answers_html, answers_pdf = generate_comparison_answers(
         approved_testset_df,
-        cleaned_text,
+        documents,
         selected_embedding_models=selected_embedding_models,
         selected_generation_labels=selected_generation_labels,
         language=language,
@@ -119,7 +138,7 @@ def generate_answers_step(
 
 def generate_chunking_answers_step(
     approved_testset_df: pd.DataFrame,
-    cleaned_text: str,
+    documents: dict[str, str],
     embedding_model: str,
     generation_label: str,
     chunk_size: int,
@@ -133,7 +152,7 @@ def generate_chunking_answers_step(
         raise gr.Error("Please select a generation model.")
     run, answers_html, answers_pdf = generate_chunking_answers(
         approved_testset_df,
-        cleaned_text,
+        documents,
         embedding_model=embedding_model,
         chunk_size=int(chunk_size),
         chunk_overlap=int(chunk_overlap),
@@ -158,6 +177,16 @@ def evaluate_answers_step(
         evaluator_model=evaluator_model,
         progress_callback=lambda fraction, desc: progress(fraction, desc=desc),
     )
+
+
+def load_own_answers_step(answers_path: str, testset_path: str, language: str):
+    if not answers_path:
+        raise gr.Error("Please upload an answers file (.pdf or .json) first.")
+    try:
+        run, testset_df, answers_html, answers_pdf = prepare_own_answers(answers_path, language, testset_path)
+    except (ValueError, KeyError) as e:
+        raise gr.Error(f"Invalid answers file: {e}")
+    return run, testset_df, answers_html, answers_pdf, gr.Button(visible=True), "", None
 
 
 def _toggle_load_mode(use_saved: bool):
@@ -217,7 +246,7 @@ def build_app() -> gr.Blocks:
         with gr.Tabs():
             with gr.Tab("Model Comparison"):
                 gr.Markdown(
-                    "Upload a PDF (or load a saved session), then compare RAG performance "
+                    "Upload one or more PDFs (or load a saved session), then compare RAG performance "
                     "across embedding and generation models, scored with RAGAs."
                 )
                 embedding_checkboxes = gr.CheckboxGroup(
@@ -248,7 +277,17 @@ def build_app() -> gr.Blocks:
 
                 load_checkbox_1 = gr.Checkbox(label="Load from saved testset file", value=False)
                 with gr.Column(visible=True) as generate_col_1:
-                    file_input_1 = gr.File(label="Upload PDF", file_types=[".pdf"], type="filepath")
+                    add_files_button_1 = gr.UploadButton(
+                        "Add PDF(s)", file_types=[".pdf"], file_count="multiple"
+                    )
+                    file_input_1 = gr.Dropdown(
+                        choices=[],
+                        value=[],
+                        multiselect=True,
+                        label="Documents",
+                        info="Click × to remove a document; removed ones can be re-added from this list.",
+                    )
+                    uploaded_paths_state_1 = gr.State([])
                     testset_size_slider_1 = gr.Slider(
                         minimum=TESTSET_SIZE_MIN,
                         maximum=TESTSET_SIZE_MAX,
@@ -282,6 +321,11 @@ def build_app() -> gr.Blocks:
                     fn=_toggle_load_mode,
                     inputs=[load_checkbox_1],
                     outputs=[generate_col_1, load_col_1],
+                )
+                add_files_button_1.upload(
+                    fn=add_documents_step,
+                    inputs=[add_files_button_1, uploaded_paths_state_1, file_input_1],
+                    outputs=[uploaded_paths_state_1, file_input_1],
                 )
                 generate_button_1.click(
                     fn=generate_testset_step,
@@ -319,7 +363,7 @@ def build_app() -> gr.Blocks:
             with gr.Tab("Chunking Strategy Comparison"):
                 gr.Markdown(
                     "Compare **semantic chunking** vs **RecursiveCharacterTextSplitter** "
-                    "with a single model. Upload a PDF or load a saved session."
+                    "with a single model. Upload one or more PDFs or load a saved session."
                 )
                 chunking_embedding_dropdown = gr.Dropdown(
                     choices=EMBEDDING_MODELS,
@@ -348,7 +392,17 @@ def build_app() -> gr.Blocks:
 
                 load_checkbox_2 = gr.Checkbox(label="Load from saved testset file", value=False)
                 with gr.Column(visible=True) as generate_col_2:
-                    file_input_2 = gr.File(label="Upload PDF", file_types=[".pdf"], type="filepath")
+                    add_files_button_2 = gr.UploadButton(
+                        "Add PDF(s)", file_types=[".pdf"], file_count="multiple"
+                    )
+                    file_input_2 = gr.Dropdown(
+                        choices=[],
+                        value=[],
+                        multiselect=True,
+                        label="Documents",
+                        info="Click × to remove a document; removed ones can be re-added from this list.",
+                    )
+                    uploaded_paths_state_2 = gr.State([])
                     testset_size_slider_2 = gr.Slider(
                         minimum=TESTSET_SIZE_MIN,
                         maximum=TESTSET_SIZE_MAX,
@@ -384,6 +438,11 @@ def build_app() -> gr.Blocks:
                     fn=_toggle_load_mode,
                     inputs=[load_checkbox_2],
                     outputs=[generate_col_2, load_col_2],
+                )
+                add_files_button_2.upload(
+                    fn=add_documents_step,
+                    inputs=[add_files_button_2, uploaded_paths_state_2, file_input_2],
+                    outputs=[uploaded_paths_state_2, file_input_2],
                 )
                 generate_button_2.click(
                     fn=generate_testset_step,
@@ -424,6 +483,78 @@ def build_app() -> gr.Blocks:
                     fn=evaluate_answers_step,
                     inputs=[run_state_2, approved_testset_state_2, evaluator_dropdown_2],
                     outputs=[chunking_results_html, chunking_results_pdf],
+                )
+
+            with gr.Tab("Evaluate Own Answers"):
+                gr.Markdown(
+                    "Score existing answers with RAGAs.\n\n"
+                    "**PDF:** an answers or results PDF exported by this tool (*Download answers as PDF*). "
+                    "A PDF has no retrieved chunks, so only **answer relevancy** and **answer correctness** "
+                    "(compared with the reference answer) are scored.\n\n"
+                    "**JSON:** answers of your own RAG system, scored with all four metrics. "
+                    "Upload a JSON list with one record per answer:\n\n"
+                    "```json\n"
+                    "[\n"
+                    "  {\n"
+                    '    "system": "my-rag-v1",\n'
+                    '    "user_input": "Question",\n'
+                    '    "response": "Answer of your system",\n'
+                    '    "retrieved_contexts": ["Chunk 1 passed to the model", "Chunk 2"],\n'
+                    '    "reference": "Correct (ground-truth) answer",\n'
+                    '    "sources": ["document.pdf"]\n'
+                    "  }\n"
+                    "]\n"
+                    "```\n"
+                    "`system` (optional) groups answers into rows of the results table, so several systems "
+                    "can be compared in one file. `sources` is optional."
+                )
+                own_answers_file = gr.File(
+                    label="Answers file (.pdf or .json)", file_types=[".pdf", ".json"], type="filepath"
+                )
+                own_testset_file = gr.File(
+                    label="Saved testset (.json, optional)",
+                    file_types=[".json"],
+                    type="filepath",
+                )
+                gr.Markdown(
+                    "If a testset is given, reference answers are taken from it (matched by question); "
+                    "otherwise the reference answers in the answers file are used."
+                )
+                language_radio_3 = gr.Radio(
+                    choices=LANGUAGES, value=DEFAULT_LANGUAGE, label="Language of the answers (used by the evaluator prompts)"
+                )
+                evaluator_dropdown_3 = gr.Dropdown(
+                    choices=EVALUATOR_CHOICES,
+                    value=DEFAULT_EVALUATOR_MODEL,
+                    label="Evaluator (judge) model",
+                    info="OpenRouter list prices as of 2026-12-23. Evaluation is input-heavy, so the input price drives cost.",
+                )
+                own_load_button = gr.Button("Load Answers")
+                own_answers_html = gr.HTML(label="Answers")
+                own_answers_pdf = gr.File(label="Download answers as PDF (before evaluation)")
+                own_evaluate_button = gr.Button("Approve Answers & Run Evaluation", visible=False, variant="primary")
+                own_results_html = gr.HTML(label="Results")
+                own_results_pdf = gr.File(label="Download results as PDF")
+                run_state_3 = gr.State()
+                own_testset_state = gr.State()
+
+                own_load_button.click(
+                    fn=load_own_answers_step,
+                    inputs=[own_answers_file, own_testset_file, language_radio_3],
+                    outputs=[
+                        run_state_3,
+                        own_testset_state,
+                        own_answers_html,
+                        own_answers_pdf,
+                        own_evaluate_button,
+                        own_results_html,
+                        own_results_pdf,
+                    ],
+                )
+                own_evaluate_button.click(
+                    fn=evaluate_answers_step,
+                    inputs=[run_state_3, own_testset_state, evaluator_dropdown_3],
+                    outputs=[own_results_html, own_results_pdf],
                 )
 
     return app

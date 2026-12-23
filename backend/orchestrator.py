@@ -1,6 +1,7 @@
 """Top-level entry point: runs the full PDF -> comparison-table pipeline for one uploaded PDF."""
 
 import html
+from pathlib import Path
 from typing import Callable, Optional
 
 import pandas as pd
@@ -13,6 +14,7 @@ from backend.pdf_report import build_answers_pdf, build_results_pdf
 from backend.rag_pipeline import run_pipeline
 from backend.retrieval import retrieve_contexts
 from backend.testset_generation import generate_testset
+from backend.testset_io import load_answers_file, load_answers_pdf, load_session
 from backend.text_cleaning import clean_extracted_text
 from backend.vector_store import build_vector_store
 
@@ -47,25 +49,27 @@ def _raise_if_all_failed(failures: list[tuple[str, str]]) -> None:
     raise RuntimeError(f"All pipelines failed:\n{details}")
 
 
-def generate_testset_for_pdf(
-    pdf_path: str,
+def generate_testset_for_pdfs(
+    pdf_paths: list[str],
     language: str = "English",
     testset_size: int = TESTSET_SIZE,
     progress_callback: ProgressCallback = None,
-) -> tuple[pd.DataFrame, str]:
-    """Extract, clean, and generate the synthetic testset (questions + ground truth) for a PDF.
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Extract and clean each PDF, and generate the synthetic testset (questions + ground truth) across all of them.
 
-    Also returns the cleaned text so the answer-generation step can reuse it without redoing extraction/cleaning.
+    Each PDF is extracted and cleaned separately. Also returns the cleaned texts keyed by
+    PDF file name, so the answer-generation step can reuse them (and report each chunk's
+    source PDF) without redoing extraction/cleaning.
     """
-    _report(progress_callback, 0.05, "Extracting PDF text...")
-    raw_text = extract_text_from_pdf(pdf_path)
-
-    _report(progress_callback, 0.15, "Cleaning extracted text...")
-    cleaned_text = clean_extracted_text(raw_text)
+    documents: dict[str, str] = {}
+    for i, pdf_path in enumerate(pdf_paths):
+        name = Path(pdf_path).name
+        _report(progress_callback, 0.25 * i / len(pdf_paths), f"Extracting and cleaning {name} ({i + 1}/{len(pdf_paths)})...")
+        documents[name] = clean_extracted_text(extract_text_from_pdf(pdf_path))
 
     _report(progress_callback, 0.25, f"Generating {testset_size} test questions...")
-    testset_df = generate_testset(cleaned_text, language, testset_size)
-    return testset_df, cleaned_text
+    testset_df = generate_testset("\n\n".join(documents.values()), language, testset_size)
+    return testset_df, documents
 
 
 def _answers_details(answers: dict[tuple[str, str], list[dict]], testset_df: pd.DataFrame) -> dict[str, pd.DataFrame]:
@@ -74,7 +78,12 @@ def _answers_details(answers: dict[tuple[str, str], list[dict]], testset_df: pd.
     return {
         f"{first_key} / {gen_label}": pd.DataFrame(
             [
-                {"user_input": r["user_input"], "reference": reference_by_question[r["user_input"]], "response": r["response"]}
+                {
+                    "user_input": r["user_input"],
+                    "reference": reference_by_question[r["user_input"]],
+                    "response": r["response"],
+                    "sources": ", ".join(r["sources"]),
+                }
                 for r in results
             ]
         )
@@ -94,7 +103,7 @@ def _finish_answers(run: dict, testset_df: pd.DataFrame) -> tuple[dict, str, str
 
 def generate_comparison_answers(
     testset_df: pd.DataFrame,
-    cleaned_text: str,
+    documents: dict[str, str],
     selected_embedding_models: Optional[list[str]] = None,
     selected_generation_labels: Optional[list[str]] = None,
     language: str = "English",
@@ -125,7 +134,7 @@ def generate_comparison_answers(
     for embedding_model in embedding_models:
         _report(progress_callback, 0.05 + 0.9 * completed_pairs / total_pairs, f"Chunking and embedding with {embedding_model}...")
         try:
-            chunks = chunk_text_semantically(cleaned_text, embedding_model)
+            chunks = chunk_text_semantically(documents, embedding_model)
             vector_store = build_vector_store(chunks, embedding_model)
         except Exception as e:
             failures.append((f"{embedding_model} (embedding, all generation models)", str(e)))
@@ -176,7 +185,7 @@ def generate_comparison_answers(
 
 def generate_chunking_answers(
     testset_df: pd.DataFrame,
-    cleaned_text: str,
+    documents: dict[str, str],
     embedding_model: str,
     chunk_size: int,
     chunk_overlap: int,
@@ -196,9 +205,9 @@ def generate_chunking_answers(
     )
 
     strategies = {
-        "semantic": lambda: chunk_text_semantically(cleaned_text, embedding_model),
+        "semantic": lambda: chunk_text_semantically(documents, embedding_model),
         f"recursive ({chunk_size}/{chunk_overlap})": lambda: chunk_text_recursively(
-            cleaned_text, chunk_size, chunk_overlap
+            documents, chunk_size, chunk_overlap
         ),
     }
 
@@ -247,6 +256,59 @@ def generate_chunking_answers(
     return _finish_answers(run, testset_df)
 
 
+def _question_key(question: str) -> str:
+    """Compare questions ignoring whitespace, which PDF line wrapping changes."""
+    return "".join(question.split())
+
+
+def prepare_own_answers(
+    answers_path: str, language: str = "English", testset_path: Optional[str] = None
+) -> tuple[dict, pd.DataFrame, str, str]:
+    """Turn an own-answers file into a run for evaluate_answers, one pipeline per "system".
+
+    A .pdf is read with testset_io.load_answers_pdf (no retrieved contexts, so only answer metrics
+    are used); anything else with testset_io.load_answers_file. If testset_path (a saved session)
+    is given, references are taken from it, matched by question.
+    Returns (run, testset_df with the questions and references, answers HTML, answers PDF path).
+    """
+    is_pdf = Path(answers_path).suffix.lower() == ".pdf"
+    records = load_answers_pdf(answers_path) if is_pdf else load_answers_file(answers_path)
+    if testset_path:
+        session_df, _ = load_session(testset_path)
+        reference_by_key = {_question_key(q): ref for q, ref in zip(session_df["user_input"], session_df["reference"])}
+        missing = [r["user_input"] for r in records if _question_key(r["user_input"]) not in reference_by_key]
+        if missing:
+            raise ValueError(f"Question not in the selected testset: {missing[0]}")
+        for record in records:
+            record["reference"] = reference_by_key[_question_key(record["user_input"])]
+    file_name = Path(answers_path).name
+    answers: dict[tuple[str, str], list[dict]] = {}
+    for record in records:
+        result = {"user_input": record["user_input"], "response": record["response"], "sources": record.get("sources", [])}
+        if not is_pdf:
+            result["retrieved_contexts"] = [str(context) for context in record["retrieved_contexts"]]
+        answers.setdefault((file_name, str(record.get("system", "my system"))), []).append(result)
+    # One reference per question (the first one given), shared by all systems.
+    testset_df = pd.DataFrame(
+        [{"user_input": r["user_input"], "reference": r["reference"]} for r in records]
+    ).drop_duplicates("user_input")
+    run = {
+        "title": "Own Answers Evaluation Report",
+        "row_key": "answers_file",
+        "language": language,
+        "answers": answers,
+        "answer_only": is_pdf,
+        "failures": [],
+        "setup_lines": [
+            f"Answers file: {file_name}" + (" (no retrieved contexts: answer metrics only)" if is_pdf else ""),
+            f"Test questions: {len(testset_df)} (language: {language})",
+            f"Systems: {', '.join(system for _, system in answers)}",
+        ],
+    }
+    run, answers_html, answers_pdf = _finish_answers(run, testset_df)
+    return run, testset_df, answers_html, answers_pdf
+
+
 def evaluate_answers(
     run: dict,
     testset_df: pd.DataFrame,
@@ -262,7 +324,10 @@ def evaluate_answers(
     for done, ((first_key, gen_label), pipeline_results) in enumerate(run["answers"].items()):
         _report(progress_callback, 0.05 + 0.9 * done / total, f"Evaluating {first_key} / {gen_label}...")
         try:
-            scores, details = evaluate_pipeline(pipeline_results, testset_df, run["language"], evaluator_model)
+            scores, details = evaluate_pipeline(
+                pipeline_results, testset_df, run["language"], evaluator_model, run.get("answer_only", False)
+            )
+            details = details.assign(sources=[", ".join(r["sources"]) for r in pipeline_results])
             all_scores[(first_key, gen_label)] = scores
             all_details[f"{first_key} / {gen_label}"] = details
         except Exception as e:

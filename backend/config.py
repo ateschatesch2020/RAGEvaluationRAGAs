@@ -122,6 +122,8 @@ RETRIEVER_TOP_K: int = 4
 RETRIEVAL_STRATEGIES: list[str] = ["vector", "BM25+vector", "BM25+vector+rerank"]
 # Free, local, multilingual (incl. German) cross-encoder; downloaded (~2.3 GB) on first use, runs on CPU.
 RERANKER_MODEL: str = "BAAI/bge-reranker-v2-m3"
+# Token cap per (question, chunk) pair; without it long chunks pad the whole batch and exhaust RAM.
+RERANKER_MAX_LENGTH: int = 512
 RERANK_CANDIDATES: int = 20
 
 CHROMA_PERSIST_ROOT: Path = Path("chroma_db")

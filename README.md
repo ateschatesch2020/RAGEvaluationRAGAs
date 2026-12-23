@@ -1,6 +1,6 @@
 # RAG Evaluation/Comparison Tool
 
-Upload a PDF and compare RAG (Retrieval-Augmented Generation) pipelines built from different models on [OpenRouter](https://openrouter.ai/) — frontier vs. open source — on both the **embedding model** (used to build the vector DB) and the **generation model** (used to answer questions from retrieved context). Every `embedding_model x generation_model` combination is scored with [RAGAs](https://github.com/explodinggradients/ragas) and shown as a color-graded results table in a Gradio UI.
+Upload one or more PDFs and compare RAG (Retrieval-Augmented Generation) pipelines built from different models on [OpenRouter](https://openrouter.ai/) — frontier vs. open source — on both the **embedding model** (used to build the vector DB) and the **generation model** (used to answer questions from retrieved context). Every `embedding_model x generation_model` combination is scored with [RAGAs](https://github.com/explodinggradients/ragas) and shown as a color-graded results table in a Gradio UI.
 
 ## Architecture
 
@@ -59,11 +59,16 @@ Gradio serves at `http://127.0.0.1:7860`.
 
 ## Usage
 
-1. Upload a PDF.
+1. Upload one or more PDFs (they are combined into one knowledge base; test questions are generated across all of them).
 2. Click **Run Comparison**.
 3. Progress updates through: extracting text -> cleaning text -> generating test questions -> (per embedding model) chunking + building vector store -> (per embedding x generation pair) running the pipeline + evaluating -> aggregating results.
 4. Read the colored results table: rows are `embedding_model / generation_model` pairs, columns are the four RAGAs metrics, shaded red (low) to green (high).
 5. Expand **Generated Test Questions** to see the auto-generated questions and ground-truth answers used for scoring, for transparency.
+
+To score existing answers, use the **Evaluate Own Answers** tab:
+
+- **PDF**: an answers or results PDF exported by this tool. It holds no retrieved chunks, so only `answer_relevancy` and `answer_correctness` are scored. References come from the PDF, or from a saved testset if one is selected (matched by question).
+- **JSON**: answers of your own RAG system, scored with all four metrics: a list of records with `user_input`, `response`, `retrieved_contexts` (list of chunk texts) and `reference`, plus optional `system` (one results row per system) and `sources`.
 
 ## Configuration
 

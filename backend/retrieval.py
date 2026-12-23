@@ -9,7 +9,7 @@ from langchain_community.cross_encoders import HuggingFaceCrossEncoder
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
 
-from backend.config import RERANK_CANDIDATES, RERANKER_MODEL, RETRIEVER_TOP_K
+from backend.config import RERANK_CANDIDATES, RERANKER_MAX_LENGTH, RERANKER_MODEL, RETRIEVER_TOP_K
 from backend.vector_store import get_retriever
 
 # Loaded once per process: the model is large and slow to load.
@@ -42,7 +42,9 @@ def retrieve_contexts(
     # "BM25+vector+rerank": fetch a wider fused candidate set, then let the cross-encoder pick the top-k.
     global _cross_encoder
     if _cross_encoder is None:
-        _cross_encoder = HuggingFaceCrossEncoder(model_name=RERANKER_MODEL)
+        _cross_encoder = HuggingFaceCrossEncoder(
+            model_name=RERANKER_MODEL, model_kwargs={"max_length": RERANKER_MAX_LENGTH}
+        )
     reranker = CrossEncoderReranker(model=_cross_encoder, top_n=k)
     retriever = _hybrid_retriever(chunks, vector_store, RERANK_CANDIDATES // 2)
     return [list(reranker.compress_documents(retriever.invoke(question), question)) for question in questions]

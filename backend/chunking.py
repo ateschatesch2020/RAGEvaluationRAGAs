@@ -12,8 +12,11 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from backend.config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL
 
 
-def chunk_text_semantically(cleaned_text: str, embedding_model: str) -> list[Document]:
-    """Split cleaned text into semantically coherent chunks using the given OpenRouter embedding model, returning LangChain Document objects."""
+def chunk_text_semantically(documents: dict[str, str], embedding_model: str) -> list[Document]:
+    """Split each document's cleaned text (source name -> text) into semantically coherent chunks using the given OpenRouter embedding model.
+
+    Documents are chunked separately, so no chunk spans two documents; each chunk's metadata["source"] names its document.
+    """
     embeddings = OpenAIEmbeddings(
         model=embedding_model,
         api_key=OPENROUTER_API_KEY,
@@ -23,16 +26,16 @@ def chunk_text_semantically(cleaned_text: str, embedding_model: str) -> list[Doc
         check_embedding_ctx_length=False,
     )
     splitter = SemanticChunker(embeddings)
-    return splitter.create_documents([cleaned_text])
+    return splitter.create_documents(list(documents.values()), metadatas=[{"source": s} for s in documents])
 
 
 def chunk_text_recursively(
-    cleaned_text: str, chunk_size: int = 600, chunk_overlap: int = 60
+    documents: dict[str, str], chunk_size: int = 600, chunk_overlap: int = 60
 ) -> list[Document]:
-    """Split cleaned text using RecursiveCharacterTextSplitter with punctuation separators."""
+    """Split each document's cleaned text (source name -> text) using RecursiveCharacterTextSplitter with punctuation separators; each chunk's metadata["source"] names its document."""
     splitter = RecursiveCharacterTextSplitter(
         separators=[".", "!", "?", "\n\n", "\n", " ", ""],
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
     )
-    return splitter.create_documents([cleaned_text])
+    return splitter.create_documents(list(documents.values()), metadatas=[{"source": s} for s in documents])

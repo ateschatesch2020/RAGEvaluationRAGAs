@@ -26,6 +26,8 @@ def answer_question(
         "user_input": question,
         "retrieved_contexts": [doc.page_content for doc in docs],
         "response": answer,
+        # Unique source documents of the retrieved chunks, in retrieval order.
+        "sources": list(dict.fromkeys(doc.metadata.get("source", "unknown") for doc in docs)),
     }
 
 

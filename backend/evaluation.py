@@ -10,7 +10,13 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from ragas import EvaluationDataset, RunConfig, evaluate
 from ragas.embeddings import LangchainEmbeddingsWrapper
 from ragas.llms import LangchainLLMWrapper
-from ragas.metrics import Faithfulness, LLMContextPrecisionWithReference, LLMContextRecall, ResponseRelevancy
+from ragas.metrics import (
+    AnswerCorrectness,
+    Faithfulness,
+    LLMContextPrecisionWithReference,
+    LLMContextRecall,
+    ResponseRelevancy,
+)
 
 from backend.config import (
     EVALUATOR_EMBEDDING_MODEL,
@@ -21,11 +27,14 @@ from backend.config import (
     OPENROUTER_BASE_URL,
 )
 
-_metrics_cache: dict[tuple[str, str], list] = {}
+_metrics_cache: dict[tuple[str, str, bool], list] = {}
 
 
-def _get_metrics(language: str = "English", evaluator_model: str = EVALUATOR_MODEL) -> list:
+def _get_metrics(language: str = "English", evaluator_model: str = EVALUATOR_MODEL, answer_only: bool = False) -> list:
     """Lazily build the RAGAs evaluator LLM/embeddings and metric instances on first use per (language, evaluator model).
+
+    answer_only selects metrics that need no retrieved contexts (answer relevancy and answer correctness),
+    for answers whose contexts are unknown (e.g. loaded from an answers PDF).
 
     For non-English languages, each metric's prompts are adapted to that language
     (one-time LLM calls, cached for the process lifetime).
@@ -35,7 +44,7 @@ def _get_metrics(language: str = "English", evaluator_model: str = EVALUATOR_MOD
     clear error message instead of a confusing error from an eagerly-constructed
     OpenAI client.
     """
-    cache_key = (language, evaluator_model)
+    cache_key = (language, evaluator_model, answer_only)
     if cache_key not in _metrics_cache:
         evaluator_llm = LangchainLLMWrapper(
             ChatOpenAI(
@@ -48,12 +57,18 @@ def _get_metrics(language: str = "English", evaluator_model: str = EVALUATOR_MOD
         evaluator_embeddings = LangchainEmbeddingsWrapper(
             OpenAIEmbeddings(model=EVALUATOR_EMBEDDING_MODEL, api_key=OPENROUTER_API_KEY, base_url=OPENROUTER_BASE_URL)
         )
-        metrics = [
-            Faithfulness(llm=evaluator_llm),
-            ResponseRelevancy(llm=evaluator_llm, embeddings=evaluator_embeddings),
-            LLMContextPrecisionWithReference(llm=evaluator_llm),
-            LLMContextRecall(llm=evaluator_llm),
-        ]
+        if answer_only:
+            metrics = [
+                ResponseRelevancy(llm=evaluator_llm, embeddings=evaluator_embeddings),
+                AnswerCorrectness(llm=evaluator_llm, embeddings=evaluator_embeddings),
+            ]
+        else:
+            metrics = [
+                Faithfulness(llm=evaluator_llm),
+                ResponseRelevancy(llm=evaluator_llm, embeddings=evaluator_embeddings),
+                LLMContextPrecisionWithReference(llm=evaluator_llm),
+                LLMContextRecall(llm=evaluator_llm),
+            ]
         if language != "English":
             for metric in metrics:
                 metric.set_prompts(**asyncio.run(metric.adapt_prompts(language.lower(), llm=evaluator_llm)))
@@ -65,7 +80,10 @@ def build_evaluation_dataset(pipeline_results: list[dict], testset_df: pd.DataFr
     """Merge a pipeline's generated answers/contexts with the shared ground-truth references into a RAGAs EvaluationDataset."""
     reference_by_question = dict(zip(testset_df["user_input"], testset_df["reference"]))
     records = [
-        {**result, "reference": reference_by_question[result["user_input"]]}
+        {
+            **{key: value for key, value in result.items() if key != "sources"},
+            "reference": reference_by_question[result["user_input"]],
+        }
         for result in pipeline_results
     ]
     return EvaluationDataset.from_list(records)
@@ -76,6 +94,7 @@ def evaluate_pipeline(
     testset_df: pd.DataFrame,
     language: str = "English",
     evaluator_model: str = EVALUATOR_MODEL,
+    answer_only: bool = False,
 ) -> tuple[dict, pd.DataFrame]:
     """Run RAGAs evaluate() with faithfulness, answer relevancy, context precision, and context recall for one pipeline.
 
@@ -85,7 +104,7 @@ def evaluate_pipeline(
     eval_dataset = build_evaluation_dataset(pipeline_results, testset_df)
     result = evaluate(
         dataset=eval_dataset,
-        metrics=_get_metrics(language, evaluator_model),
+        metrics=_get_metrics(language, evaluator_model, answer_only),
         run_config=RunConfig(max_workers=EVALUATOR_MAX_WORKERS),
     )
     scores_df = result.to_pandas()
@@ -115,6 +134,10 @@ _METRIC_INFO: dict[str, str] = {
     "answer_relevancy": (
         "Mean cosine similarity between the question and synthetic questions "
         "reverse-generated from the answer. Measures how relevant the answer is to the question."
+    ),
+    "answer_correctness": (
+        "Weighted mix of factual overlap (F1 of claims) and semantic similarity between the answer and the "
+        "reference answer. Measures how correct the answer is."
     ),
     "llm_context_precision_with_reference": (
         "Context Precision = mean precision@k of relevant retrieved chunks "
@@ -167,11 +190,18 @@ def render_results_as_html(results_df: pd.DataFrame) -> str:
 
 
 def format_question_scores(row: pd.Series) -> list[str]:
-    """Return 'metric: score' strings for one per-question row (all columns except question/reference/response)."""
+    """Return 'metric: score' strings for one per-question row (all columns except question/reference/response/sources)."""
     return [
         f"{name}: {value:.2f}" if pd.notna(value) else f"{name}: -"
-        for name, value in row.drop(["user_input", "reference", "response"]).items()
+        for name, value in row.drop(["user_input", "reference", "response", "sources"], errors="ignore").items()
     ]
+
+
+def _sources_html(df: pd.DataFrame, i: int) -> str:
+    """Return a small 'Sources: ...' line for row i, if the DataFrame has a sources column."""
+    if "sources" not in df.columns:
+        return ""
+    return f"<div style='margin-top:6px;opacity:0.75;font-size:0.9em'><b>Sources:</b> {html.escape(str(df['sources'].iloc[i]))}</div>"
 
 
 def render_answers_as_html(details_by_pipeline: dict[str, pd.DataFrame]) -> str:
@@ -184,7 +214,8 @@ def render_answers_as_html(details_by_pipeline: dict[str, pd.DataFrame]) -> str:
     for i, (question, reference) in enumerate(zip(first_df["user_input"], first_df["reference"])):
         rows = "".join(
             f"<tr><td style='{cell_style}'>{html.escape(name)}</td>"
-            f"<td style='{cell_style};white-space:pre-wrap'>{html.escape(str(df['response'].iloc[i]))}</td>"
+            f"<td style='{cell_style};white-space:pre-wrap'>{html.escape(str(df['response'].iloc[i]))}"
+            f"{_sources_html(df, i)}</td>"
             f"<td style='{cell_style};white-space:nowrap'>{'<br>'.join(map(html.escape, format_question_scores(df.iloc[i]))) or 'not evaluated yet'}</td></tr>"
             for name, df in details_by_pipeline.items()
         )
